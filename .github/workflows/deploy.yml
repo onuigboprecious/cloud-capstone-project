@@ -1,4 +1,5 @@
 name: Deploy FormFlow
+run-name: ${{ github.event.inputs.image_tag != '' && format('Rollback to {0}', github.event.inputs.image_tag) || format('Deploy {0}', github.ref_name) }}
 
 on:
   push:
