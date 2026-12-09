@@ -4,7 +4,7 @@ A lightweight web application designed to demonstrate a complete delivery pipeli
 
 ## What It Does
 
-- **One form**: Visitors enter their name, email, and message.
+- **One form**: Visitors enter their name, email, and message when they visit http://44.198.144.136
 - **One destination**: Submissions are saved to a PostgreSQL database.
 - **One place to see submissions**: A simple page lists all saved submissions in real-time.
 
@@ -22,7 +22,7 @@ A lightweight web application designed to demonstrate a complete delivery pipeli
                  (from Terraform)    │
                                      ▼
                 ┌────────────────────────────────────────┐
-                │             Azure Linux VM             │
+                │             AWS EC2.                          │
                 │                                        │
                 │   ┌────────────────────────────────┐   │
                 │   │         Docker Compose         │   │
