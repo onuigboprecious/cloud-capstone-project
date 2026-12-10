@@ -3,7 +3,7 @@ run-name: ${{ github.event.inputs.image_tag != '' && format('Rollback to {0}', g
 
 on:
   push:
-    branches: [main]
+    # branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
