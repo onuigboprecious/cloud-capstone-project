@@ -1,39 +1,46 @@
 # FormFlow ⚡
 
-A lightweight web application designed to demonstrate a complete delivery pipeline from Terraform-provisioned cloud infrastructure to automated GitHub Actions deployment.
+A 3-tier containerized web application demonstrating an end-to-end DevOps delivery pipeline—from **Terraform-provisioned AWS infrastructure** to **Docker Compose orchestration** and **automated GitHub Actions CI/CD** with semantic versioning (`v*`), live `/version` verification, and one-click rollbacks.
 
 ## What It Does
 
-- **One form**: Visitors enter their name, email, and message when they visit http://44.198.144.136
-- **One destination**: Submissions are saved to a PostgreSQL database.
-- **One place to see submissions**: A simple page lists all saved submissions in real-time.
+- **Submission Form (`/`)**: Visitors submit their name, email, and message at `http://44.198.144.136`.
+- **PostgreSQL Persistence**: Submissions are stored in a `postgres:15-alpine` container backed by a persistent Docker volume (`postgres_data`).
+- **Live Submissions View (`/submissions`)**: Lists all saved submissions from the database.
+- **Health & Version Endpoints (`/health`, `/version`)**: Exposes service health and the currently deployed release tag or commit SHA.
 
 ---
 
 ## Architecture Overview
 
 ```
-                        [ Developer pushes to main ]
-                                     │
-                                     ▼
-                        [ GitHub Actions Pipeline ]
-                                     │
-                 Reads DEPLOY_HOST   │   SSH + Docker Compose
-                 (from Terraform)    │
-                                     ▼
-                ┌────────────────────────────────────────┐
-                │             AWS EC2.                          │
-                │                                        │
-                │   ┌────────────────────────────────┐   │
-                │   │         Docker Compose         │   │
-                │   │                                │   │
-                │   │    FormFlow Container (:80)    │   │
-                │   │    ├── Express HTTP Server     │   │
-                │   │    ├── / (Form Page)           │   │
-                │   │    ├── /submissions (List)     │   │
-                │   │    └── PostgreSQL DB           │   │
-                │   └────────────────────────────────┘   │
-                └────────────────────────────────────────┘
+             [ Developer runs ./push.sh (main + v* tag) ]
+                                  │
+                                  ▼
+                    [ GitHub Actions Pipeline ]
+                  (Build & Push to Docker Hub)
+                                  │
+         DEPLOY_HOST (Terraform)  │  SSH (ubuntu) + Docker Compose
+         & DEPLOY_SSH_KEY         │  + /version verification
+                                  ▼
+           ┌────────────────────────────────────────────┐
+           │              AWS EC2 (Ubuntu 22.04)        │
+           │     VPC + Public Subnet + Security Group   │
+           │                                            │
+           │   ┌────────────────────────────────────┐   │
+           │   │           Docker Compose           │   │
+           │   │                                    │   │
+           │   │  frontend (nginx:alpine, :80)      │   │
+           │   │   ├── / & /submissions (static UI) │   │
+           │   │   └── /api, /health, /version ──┐  │   │
+           │   │                                 ▼  │   │
+           │   │  backend (node:24-alpine, :5000)   │   │
+           │   │   └── Express API + migrations  │  │   │
+           │   │                                 ▼  │   │
+           │   │  postgres (postgres:15-alpine,5432)│   │
+           │   │   └── volume: postgres_data        │   │
+           │   └────────────────────────────────────┘   │
+           └────────────────────────────────────────────┘
 ```
 
 ---
@@ -41,83 +48,114 @@ A lightweight web application designed to demonstrate a complete delivery pipeli
 ## Project Structure
 
 ```
-FormFlow/
+cloud-capstone-project/
 ├── .github/
 │   └── workflows/
-│       └── deploy.yml              # CI/CD deployment pipeline
+│       └── deploy.yml              # CI/CD build, deploy, /version check & rollback
 ├── application/
 │   ├── backend/
-│   │   ├── server.js               # Node.js + Express API + SQLite database
+│   │   ├── __tests__/              # Backend API tests
+│   │   ├── db.js                   # PostgreSQL connection pool & migrations
+│   │   ├── server.js               # Express API (/api/*, /health, /version)
 │   │   ├── package.json
-│   │   └── Dockerfile              # Backend container (node:22-alpine)
+│   │   └── Dockerfile              # Backend image (node:24-alpine + GIT_SHA)
 │   ├── frontend/
-│   │   ├── index.html              # The submission form
-│   │   ├── submissions.html        # Page listing submissions
+│   │   ├── index.html              # Submission form
+│   │   ├── submissions.html        # Submissions list page
 │   │   ├── styles.css              # Styling
-│   │   ├── nginx.conf              # Nginx reverse proxy configuration
-│   │   └── Dockerfile              # Frontend container (nginx:alpine)
-│   └── docker-compose.yml          # Multi-container orchestration (ports 80:80)
+│   │   ├── nginx.conf              # Nginx reverse proxy (/api, /health, /version)
+│   │   └── Dockerfile              # Frontend image (nginx:alpine)
+│   └── docker-compose.yml          # Multi-container orchestration
 ├── terraform-infrastructure/
-│   ├── provider.tf                 # AzureRM and GitHub providers
-│   ├── main.tf                     # Azure VM, Networking, NSG, and GitHub secret
-│   ├── variables.tf                # Configuration variables
-│   ├── output.tf                   # Public IP and SSH connection strings
-│   └── terraform.tfvars.example    # Variable templates
-└── .gitignore                      # Protects secrets, tfstate, and credentials
+│   ├── provider.tf                 # AWS & GitHub providers + DEPLOY_HOST secret
+│   ├── main.tf                     # VPC, Subnet, IGW, SG, Key Pair, EC2 & EIP
+│   ├── variables.tf                # Region, instance type, SSH key & CIDR vars
+│   └── output.tf                   # Elastic IP and SSH command outputs
+├── push.sh                         # Automated commit, SemVer tag & push script
+└── .gitignore                      # Protects tfstate, tfvars, .env, keys & node_modules
 ```
 
 ---
 
 ## Running Locally
 
-### 1. Running with Docker Compose (Recommended)
-This runs the `frontend` (Nginx on port 80) and `backend` (Node.js API + PostgreSQL) together:
+### 1. With Docker Compose (Recommended)
+
+Create a `.env` file inside `application/` (or export `IMAGE_TAG`, `DB_PASSWORD`, and `DOCKERHUB_USERNAME`), then build and start the stack:
 
 ```bash
-cd formflow/application
+cd application
 docker compose up -d --build
 ```
+
 Once started, visit:
 - Form: `http://localhost/`
 - Submissions: `http://localhost/submissions`
-- Health check (backend): `http://localhost:5000/health`
+- Health check: `http://localhost/health`
+- Version check: `http://localhost/version`
 
----
+### 2. Backend Only (Without Docker)
 
-### 2. Running Manually Without Docker
+Ensure a PostgreSQL instance is running and configured, then start the Node.js API:
 
-Because the application is separated into `backend` and `frontend`, navigate into `application/backend` for Node:
-
-**Start the Backend:**
 ```bash
-cd formflow/application/backend
+cd application/backend
 npm install
 npm start
 ```
-The backend will start on **`http://localhost:5000`**. Open that link (or the frontend on port 80) in your browser to view the form and submit messages.
+
+The backend listens on `http://localhost:5000`.
 
 ---
 
----
+## Deploying Infrastructure (AWS + Terraform)
 
-## Deploying Infrastructure
+1. Authenticate with AWS and export temporary credentials + your GitHub PAT (with `Secrets: Read and write` on this repository):
 
-1. Log into Azure and export your GitHub token:
    ```bash
-   az login
-   export GITHUB_TOKEN="ghp_yourPersonalAccessToken"
+   aws login
+   eval "$(aws configure export-credentials --format env)"
+   export GITHUB_TOKEN="your_github_pat"
    ```
 
-2. Copy the example variables and provide your values:
-   ```bash
-   cp terraform-infrastructure/terraform.tfvars.example terraform-infrastructure/terraform.tfvars
+2. Configure `terraform-infrastructure/terraform.tfvars` with your SSH public key path:
+
+   ```hcl
+   admin_public_key_path = "/home/your-user/.ssh/id_ed25519.pub"
    ```
 
 3. Initialize and apply Terraform:
+
    ```bash
    cd terraform-infrastructure
    terraform init
+   terraform plan
    terraform apply
    ```
 
-Terraform automatically provisions the Azure VM and injects the new public IP into the `DEPLOY_HOST` GitHub Actions secret in your repository.
+Terraform provisions the AWS VPC, subnet, internet gateway, security group, EC2 key pair, Ubuntu 22.04 EC2 instance (with Docker & Docker Compose installed via `cloud-init`), and Elastic IP, and automatically syncs the Elastic IP into the `DEPLOY_HOST` GitHub Actions secret.
+
+---
+
+## Releasing & Rollbacks (CI/CD)
+
+### Automated Release with `push.sh`
+
+Use `./push.sh` to stage changes, commit, validate a `vMAJOR.MINOR.PATCH` tag, and push both the branch and tag to trigger deployment:
+
+```bash
+./push.sh
+# Commit message: Release v1.2.0
+# Version tag (for example v2.3.5): v1.2.0
+```
+
+GitHub Actions will:
+1. Build and push `formflow-backend` and `formflow-frontend` to Docker Hub tagged with `:v1.2.0` and `:<sha>`.
+2. SSH into `ubuntu@$DEPLOY_HOST`, update `~/formflow/.env`, and run `docker compose pull && docker compose up -d --remove-orphans`.
+3. Poll `http://$DEPLOY_HOST/version` until the live container reports `{"version":"v1.2.0"}`.
+
+### One-Click Rollback
+
+1. Open **GitHub → Actions → Deploy FormFlow → Run workflow**.
+2. Enter the target tag (e.g., `v1.1.0`) or full commit SHA in **`image_tag`**.
+3. Click **Run workflow** — the `publish` job is skipped (no rebuild) and the EC2 host switches directly to the selected image tag.
